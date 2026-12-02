@@ -2,6 +2,8 @@
 -- Natural Waterfall & Basin Mapgen
 --
 
+local compat = falls.compat
+
 local MIN_CLIFF_HEIGHT = 14   -- minimum vertical drop above water
 local MAX_CLIFF_HEIGHT = 150  -- cap to skip v7 floatlands
 local MAX_CLIFF_RUN    = 24   -- max horizontal blocks from top rim to bottom landing
@@ -14,7 +16,7 @@ local SCAN_STEP        = 3    -- grid step for cliff search
 
 local ALLOW_DRY_PLUNGE_POOLS = true -- set false to only spawn waterfalls into existing water
 local MIN_DRY_CLIFF_HEIGHT   = 50   -- min drop height for dry-landing plunge pools
-local DRY_POOL_CHANCE        = 0.50 -- 30% of eligible dry cliffs
+local DRY_POOL_CHANCE        = 0.50 -- 50% of eligible dry cliffs
 local DRY_POOL_SEPARATION    = 100  -- min spacing around dry plunge pools
 
 local MAX_CROSS_CANDIDATES = 4 -- max cross-chunk cliff candidates to try per high chunk
@@ -106,44 +108,93 @@ core.register_on_mods_loaded(function()
 
 	c_air = core.get_content_id("air")
 	c_ignore = core.get_content_id("ignore")
-	c_water = core.get_content_id("default:water_source")
 	c_lip_water = core.get_content_id("falls:lip_water_natural")
 	c_river_lip_water = core.get_content_id("falls:river_lip_water_natural")
-	c_gravel = core.get_content_id("default:gravel")
 
-	is_water[c_water] = true
-	is_any_water[c_water] = true
-	is_water[c_lip_water] = true
-	is_any_water[c_lip_water] = true
+	local water_src = compat.first_node({
+		"default:water_source",
+		"mcl_core:water_source",
+		"nc_terrain:water_source",
+	})
+	if water_src then
+		c_water = core.get_content_id(water_src)
+		is_water[c_water] = true
+		is_any_water[c_water] = true
+	end
 
-	if core.registered_nodes["default:water_flowing"] then
-		local cf = core.get_content_id("default:water_flowing")
+	local water_flow = compat.first_node({
+		"default:water_flowing",
+		"mcl_core:water_flowing",
+		"nc_terrain:water_flowing",
+	})
+	if water_flow then
+		local cf = core.get_content_id(water_flow)
 		is_water[cf] = true
 		is_any_water[cf] = true
 	end
-	if core.registered_nodes["default:river_water_source"] then
-		c_river_water = core.get_content_id("default:river_water_source")
+
+	local rwater_src = compat.first_node({
+		"default:river_water_source",
+		"mclx_core:river_water_source",
+	})
+	if rwater_src then
+		c_river_water = core.get_content_id(rwater_src)
 		is_river_water[c_river_water] = true
 		is_any_water[c_river_water] = true
 	end
-	if core.registered_nodes["default:river_water_flowing"] then
-		local crf = core.get_content_id("default:river_water_flowing")
+
+	local rwater_flow = compat.first_node({
+		"default:river_water_flowing",
+		"mclx_core:river_water_flowing",
+	})
+	if rwater_flow then
+		local crf = core.get_content_id(rwater_flow)
 		is_river_water[crf] = true
 		is_any_water[crf] = true
 	end
+
+	local gravel_name = compat.first_node({
+		"default:gravel",
+		"mcl_core:gravel",
+		"nc_terrain:gravel",
+	})
+	if gravel_name then
+		c_gravel = core.get_content_id(gravel_name)
+	end
+
+	is_water[c_lip_water] = true
+	is_any_water[c_lip_water] = true
 	is_river_water[c_river_lip_water] = true
 	is_any_water[c_river_lip_water] = true
 
 	for name, def in pairs(core.registered_nodes) do
 		local g = def.groups or {}
-		if def.walkable ~= false
+		local cid = core.get_content_id(name)
+		if g.water and (def.liquidtype == "source" or def.liquidtype == "flowing") and not name:match("^falls:") then
+			is_any_water[cid] = true
+			if g.river_water or name:find("river") then
+				is_river_water[cid] = true
+				if not c_river_water and def.liquidtype == "source" then
+					c_river_water = cid
+				end
+			else
+				is_water[cid] = true
+				if not c_water and def.liquidtype == "source" then
+					c_water = cid
+				end
+			end
+		elseif def.walkable ~= false
 			and def.drawtype == "normal"
 			and not g.tree
+			and not g.log
 			and not g.leaves
+			and not g.leaf_decay
 			and not g.wood
 			and not g.flora
+			and not g.plant
+			and not g.flower
 		then
-			is_solid_terrain[core.get_content_id(name)] = true
+			is_solid_terrain[cid] = true
 		end
 	end
 end)
@@ -231,15 +282,14 @@ local function init_natural_waterfall(wf_data)
 		wf_meta:set_int("amount", kin.amount)
 		wf_meta:set_string("texture", "water_white.png")
 		falls.start_spawner_from_meta(wf_pos, "water_white.png", kin.amount, kin.minexptime, kin.maxexptime, 1.3, 2.5)
-		core.get_node_timer(wf_pos):start(8.0)
+		compat.start_node_timer(wf_pos, 8.0)
 	end
 
 	for _, binfo in ipairs(wf_data.basins) do
 		local bpos = { x = binfo.x, y = binfo.y, z = binfo.z }
 		local existing = core.get_node(bpos).name
-		if existing == "default:water_source" or existing == "default:river_water_source"
-			or existing == "default:water_flowing" or existing == "default:river_water_flowing"
-		then
+		local existing_cid = core.registered_nodes[existing] and core.get_content_id(existing)
+		if existing_cid and is_any_water[existing_cid] and not existing:match("^falls:") then
 			local wf_pos = lip_wf_positions[binfo.lip_idx]
 			core.set_node(bpos, { name = basin_name })
 			local b_meta = core.get_meta(bpos)
@@ -264,7 +314,7 @@ local function init_natural_waterfall(wf_data)
 				end
 			end
 			falls.start_spawner_from_meta(bpos, "water_white.png", 600, 1.0, 1.7, 1.0, 2.1)
-			core.get_node_timer(bpos):start(8.0)
+			compat.start_node_timer(bpos, 8.0)
 		end
 	end
 end
@@ -912,7 +962,7 @@ local function execute_carve(data, area, bounds_max, plan)
 			for y = sl.water_bot, water_y do
 				data[area:index(col_x, y, col_z)] = slice_cid
 			end
-			if sl.depth >= 4 and (sl.s_in + w) % 3 == 0 then
+			if c_gravel and sl.depth >= 4 and (sl.s_in + w) % 3 == 0 then
 				data[area:index(col_x, sl.floor_y, col_z)] = c_gravel
 			end
 		end
@@ -930,7 +980,7 @@ local function execute_carve(data, area, bounds_max, plan)
 			for y = pc.pool_y - 1, pc.pool_y do
 				data[area:index(pc.x, y, pc.z)] = fill_cid
 			end
-			if (pc.x + pc.z) % 3 == 0 then
+			if c_gravel and (pc.x + pc.z) % 3 == 0 then
 				data[area:index(pc.x, pc.pool_y - 2, pc.z)] = c_gravel
 			end
 		end
@@ -1053,7 +1103,7 @@ local function process_candidate_queue(candidates, idx)
 end
 
 core.register_on_generated(function(minp, maxp, blockseed)
-	if mg_name == "singlenode" then
+	if not c_water or mg_name == "singlenode" then
 		return
 	end
 	if maxp.y < water_level then

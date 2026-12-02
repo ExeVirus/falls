@@ -39,6 +39,10 @@ Works the same way for lava as above nodes, using turbulent lava buckets:
   
 **Turbulent Lava Bucket:**
   A crafting item used for making the three active lavafall nodes of this mod. Does not make a new liquid type.
-  
+
+### Mapgen
+
+Adds mapgen integration for Nodecore, Mineclone (and derivatives), and MTG supporting all built-in mapgens, as well as providing rapids to river water everywhere automatically.
+![ScreenShot](/Screenshot_3.jpg)
 
 *Special Thanks to [@JamieStanton96](https://github.com/JamieStanton96), for creating many of the textures, helping with node design and functionality, and general testing support and feedback!*

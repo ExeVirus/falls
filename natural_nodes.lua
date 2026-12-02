@@ -1,4 +1,5 @@
 local S = core.get_translator(core.get_current_modname())
+local compat = falls.compat
 
 falls = rawget(_G, "falls") or {}
 falls._last_spawn = falls._last_spawn or {}
@@ -109,9 +110,12 @@ end
 -- River Rapid Helpers (Detection, Spawning, and Auto-Removal)
 --
 
+local river_src_name  = compat.river_water_source
+local river_flow_name = compat.river_water_flowing
+
 local function is_river_liquid(name)
-	return name == "default:river_water_source"
-		or name == "default:river_water_flowing"
+	return (river_src_name and name == river_src_name)
+		or (river_flow_name and name == river_flow_name)
 		or name == "falls:river_basin_natural"
 end
 
@@ -123,7 +127,7 @@ local function analyze_river_flowing(flow_pos, flow_node)
 	end
 
 	local over_river = is_river_liquid(below.name)
-	local steep = (below.name == "default:river_water_flowing")
+	local steep = (river_flow_name ~= nil and below.name == river_flow_name)
 
 	if below.name == "air" then
 		local below2 = core.get_node_or_nil({ x = flow_pos.x, y = flow_pos.y - 2, z = flow_pos.z })
@@ -144,12 +148,12 @@ local function analyze_river_flowing(flow_pos, flow_node)
 		local npos = { x = flow_pos.x + d.dx, y = flow_pos.y, z = flow_pos.z + d.dz }
 		local nnode = core.get_node_or_nil(npos)
 		if nnode then
-			if nnode.name == "default:river_water_source"
-				or (nnode.name == "default:river_water_flowing" and ((nnode.param2 or 0) % 8) > my_level)
+			if (river_src_name and nnode.name == river_src_name)
+				or (river_flow_name and nnode.name == river_flow_name and ((nnode.param2 or 0) % 8) > my_level)
 			then
 				flow_dx = flow_dx - d.dx
 				flow_dz = flow_dz - d.dz
-			elseif nnode.name == "air" or nnode.name == "default:river_water_flowing" then
+			elseif nnode.name == "air" or (river_flow_name and nnode.name == river_flow_name) then
 				local nb_dn = core.get_node_or_nil({ x = npos.x, y = flow_pos.y - 1, z = npos.z })
 				if nb_dn and is_river_liquid(nb_dn.name) then
 					flows_into_river = true
@@ -225,7 +229,7 @@ local function try_place_river_rapid(flow_pos, flow_node)
 	meta:set_string("texture", "water_white.png")
 
 	falls.start_spawner_from_meta(above_pos, "water_white.png", amt, min_exp, max_exp, 0.40, max_sz)
-	core.get_node_timer(above_pos):start(TIMER_INTERVAL)
+	compat.start_node_timer(above_pos, TIMER_INTERVAL)
 end
 
 -- Returns: true if valid, false if removed, nil if underlying node is temporarily unloaded
@@ -235,7 +239,7 @@ local function validate_or_cleanup_rapid(pos)
 	if not fnode then
 		return nil
 	end
-	if fnode.name ~= "default:river_water_flowing" then
+	if not river_flow_name or fnode.name ~= river_flow_name then
 		core.remove_node(pos)
 		return false
 	end
@@ -256,9 +260,9 @@ end
 
 function falls.waterfall_numeric_formspec(angle, height, distance, spread)
 	return "size[5.5,5]" ..
-		default.gui_bg ..
-		default.gui_bg_img ..
-		default.gui_slots ..
+		compat.gui_bg ..
+		compat.gui_bg_img ..
+		compat.gui_slots ..
 		"field[0.8,1.0;2.0,1;direction;Direction (deg);" .. core.formspec_escape(tostring(angle)) .. "]" ..
 		"field[3.1,1.0;2.0,1;height;Height (blocks);" .. core.formspec_escape(tostring(height)) .. "]" ..
 		"field[0.8,2.5;2.0,1;distance;Distance (blocks);" .. core.formspec_escape(tostring(distance)) .. "]" ..
@@ -314,11 +318,19 @@ function falls.compute_waterfall_kinematics(pos, angle_deg, height, distance, sp
 	}
 end
 
+local water_def = compat.water_source and core.registered_nodes[compat.water_source]
+local rwater_def = (river_src_name and core.registered_nodes[river_src_name]) or water_def
+local water_sounds = compat.sound_water()
+local water_drowning = (water_def and water_def.drowning) or 1
+local water_viscosity = (water_def and water_def.liquid_viscosity) or 1
+local water_post_color = (water_def and water_def.post_effect_color) or { a = 103, r = 30, g = 60, b = 95 }
+local rwater_post_color = (rwater_def and rwater_def.post_effect_color) or { a = 103, r = 30, g = 76, b = 90 }
+
 --
 -- Natural Waterfall Node (Invisible, water-like, collectible with bucket)
 --
 
-core.register_node("falls:waterfall_natural", {
+compat.register_node("falls:waterfall_natural", {
 	description = S("Natural Waterfall"),
 	drawtype = "airlike",
 	paramtype = "light",
@@ -329,22 +341,16 @@ core.register_node("falls:waterfall_natural", {
 	buildable_to = true,
 	is_ground_content = false,
 	drop = "",
-	drowning = 1,
+	drowning = water_drowning,
 	liquidtype = "source",
 	liquid_alternative_flowing = "falls:waterfall_natural",
 	liquid_alternative_source = "falls:waterfall_natural",
 	liquid_renewable = false,
 	liquid_range = 0,
-	liquid_viscosity = 1,
-	post_effect_color = { a = 103, r = 30, g = 60, b = 95 },
+	liquid_viscosity = water_viscosity,
+	post_effect_color = water_post_color,
 	groups = { water = 3, liquid = 3, cools_lava = 1, not_in_creative_inventory = 1 },
-	sounds = default.node_sound_water_defaults(),
-
-	on_timer = function(pos)
-		falls.start_spawner_from_meta(pos, "water_white.png", 750, 2.0, 2.5, 1.3, 2.5)
-		falls.refresh_linked_spawner(pos, "linked_basin")
-		return true
-	end,
+	sounds = water_sounds,
 
 	on_destruct = function(pos)
 		local meta = core.get_meta(pos)
@@ -354,13 +360,16 @@ core.register_node("falls:waterfall_natural", {
 		end
 		falls._last_spawn[core.hash_node_position(pos)] = nil
 	end,
-})
+}, function(pos)
+	falls.start_spawner_from_meta(pos, "water_white.png", 750, 2.0, 2.5, 1.3, 2.5)
+	falls.refresh_linked_spawner(pos, "linked_basin")
+	return true
+end)
 
 --
 -- Non-Flowing Lip Water Nodes (Prevents rim water from flooding down stepped hillsides)
 --
 
-local water_def = core.registered_nodes["default:water_source"]
 core.register_node("falls:lip_water_natural", {
 	description = S("Natural Waterfall Lip Water"),
 	drawtype = "liquid",
@@ -375,19 +384,18 @@ core.register_node("falls:lip_water_natural", {
 	buildable_to = true,
 	is_ground_content = false,
 	drop = "",
-	drowning = 1,
+	drowning = water_drowning,
 	liquidtype = "source",
 	liquid_alternative_flowing = "falls:lip_water_natural",
 	liquid_alternative_source = "falls:lip_water_natural",
 	liquid_renewable = false,
 	liquid_range = 0,
-	liquid_viscosity = 1,
-	post_effect_color = { a = 103, r = 30, g = 60, b = 90 },
+	liquid_viscosity = water_viscosity,
+	post_effect_color = water_post_color,
 	groups = { water = 3, liquid = 3, cools_lava = 1, not_in_creative_inventory = 1 },
-	sounds = default.node_sound_water_defaults(),
+	sounds = water_sounds,
 })
 
-local rwater_def = core.registered_nodes["default:river_water_source"] or water_def
 core.register_node("falls:river_lip_water_natural", {
 	description = S("Natural River Waterfall Lip Water"),
 	drawtype = "liquid",
@@ -402,23 +410,23 @@ core.register_node("falls:river_lip_water_natural", {
 	buildable_to = true,
 	is_ground_content = false,
 	drop = "",
-	drowning = 1,
+	drowning = water_drowning,
 	liquidtype = "source",
 	liquid_alternative_flowing = "falls:river_lip_water_natural",
 	liquid_alternative_source = "falls:river_lip_water_natural",
 	liquid_renewable = false,
 	liquid_range = 0,
-	liquid_viscosity = 1,
-	post_effect_color = { a = 103, r = 30, g = 76, b = 90 },
+	liquid_viscosity = water_viscosity,
+	post_effect_color = rwater_post_color,
 	groups = { water = 3, liquid = 3, cools_lava = 1, not_in_creative_inventory = 1 },
-	sounds = default.node_sound_water_defaults(),
+	sounds = water_sounds,
 })
 
 --
 -- Natural Waterfall Basin Node (Looks like water_source, splashes upward)
 --
 
-core.register_node("falls:basin_natural", {
+compat.register_node("falls:basin_natural", {
 	description = S("Natural Waterfall Basin"),
 	drawtype = "liquid",
 	waving = water_def and water_def.waving or 3,
@@ -432,22 +440,16 @@ core.register_node("falls:basin_natural", {
 	buildable_to = true,
 	is_ground_content = false,
 	drop = "",
-	drowning = 1,
+	drowning = water_drowning,
 	liquidtype = "source",
 	liquid_alternative_flowing = "falls:basin_natural",
 	liquid_alternative_source = "falls:basin_natural",
 	liquid_renewable = false,
 	liquid_range = 0,
-	liquid_viscosity = 1,
-	post_effect_color = { a = 103, r = 30, g = 60, b = 90 },
+	liquid_viscosity = water_viscosity,
+	post_effect_color = water_post_color,
 	groups = { water = 3, liquid = 3, cools_lava = 1, not_in_creative_inventory = 1 },
-	sounds = default.node_sound_water_defaults(),
-
-	on_timer = function(pos)
-		falls.start_spawner_from_meta(pos, "water_white.png", 600, 1.0, 1.8, 1.0, 2.0)
-		falls.refresh_linked_spawner(pos, "linked_wf")
-		return true
-	end,
+	sounds = water_sounds,
 
 	on_destruct = function(pos)
 		local meta = core.get_meta(pos)
@@ -457,13 +459,17 @@ core.register_node("falls:basin_natural", {
 		end
 		falls._last_spawn[core.hash_node_position(pos)] = nil
 	end,
-})
+}, function(pos)
+	falls.start_spawner_from_meta(pos, "water_white.png", 600, 1.0, 1.8, 1.0, 2.0)
+	falls.refresh_linked_spawner(pos, "linked_wf")
+	return true
+end)
 
 --
--- Natural River Basin Node (For Valleys river_water_source waterfall landings)
+-- Natural River Basin Node (For Valleys/river_water_source waterfall landings)
 --
 
-core.register_node("falls:river_basin_natural", {
+compat.register_node("falls:river_basin_natural", {
 	description = S("Natural River Basin"),
 	drawtype = "liquid",
 	waving = rwater_def and rwater_def.waving or 3,
@@ -477,22 +483,16 @@ core.register_node("falls:river_basin_natural", {
 	buildable_to = true,
 	is_ground_content = false,
 	drop = "",
-	drowning = 1,
+	drowning = water_drowning,
 	liquidtype = "source",
 	liquid_alternative_flowing = "falls:river_basin_natural",
 	liquid_alternative_source = "falls:river_basin_natural",
 	liquid_renewable = false,
 	liquid_range = 0,
-	liquid_viscosity = 1,
-	post_effect_color = { a = 103, r = 30, g = 76, b = 90 },
+	liquid_viscosity = water_viscosity,
+	post_effect_color = rwater_post_color,
 	groups = { water = 3, liquid = 3, cools_lava = 1, not_in_creative_inventory = 1 },
-	sounds = default.node_sound_water_defaults(),
-
-	on_timer = function(pos)
-		falls.start_spawner_from_meta(pos, "water_white.png", 260, 0.7, 1.2, 0.7, 1.4)
-		falls.refresh_linked_spawner(pos, "linked_wf")
-		return true
-	end,
+	sounds = water_sounds,
 
 	on_destruct = function(pos)
 		local meta = core.get_meta(pos)
@@ -502,13 +502,17 @@ core.register_node("falls:river_basin_natural", {
 		end
 		falls._last_spawn[core.hash_node_position(pos)] = nil
 	end,
-})
+}, function(pos)
+	falls.start_spawner_from_meta(pos, "water_white.png", 260, 0.7, 1.2, 0.7, 1.4)
+	falls.refresh_linked_spawner(pos, "linked_wf")
+	return true
+end)
 
 --
 -- Natural River Rapid Emitter (Airlike, sits above angled/sloped river_water_flowing)
 --
 
-core.register_node("falls:river_rapid_natural", {
+compat.register_node("falls:river_rapid_natural", {
 	description = S("Natural River Rapid"),
 	drawtype = "airlike",
 	paramtype = "light",
@@ -521,17 +525,6 @@ core.register_node("falls:river_rapid_natural", {
 	drop = "",
 	groups = { not_in_creative_inventory = 1 },
 
-	on_timer = function(pos)
-		local ok = validate_or_cleanup_rapid(pos)
-		if ok == false then
-			return false
-		end
-		if ok == true then
-			falls.start_spawner_from_meta(pos, "water_white.png", 75, 0.35, 0.65, 0.4, 0.85)
-		end
-		return true
-	end,
-
 	on_destruct = function(pos)
 		local meta = core.get_meta(pos)
 		local id = meta:get_int("spawner")
@@ -540,21 +533,43 @@ core.register_node("falls:river_rapid_natural", {
 		end
 		falls._last_spawn[core.hash_node_position(pos)] = nil
 	end,
-})
+}, function(pos)
+	local ok = validate_or_cleanup_rapid(pos)
+	if ok == false then
+		return false
+	end
+	if ok == true then
+		falls.start_spawner_from_meta(pos, "water_white.png", 75, 0.35, 0.65, 0.4, 0.85)
+	end
+	return true
+end)
 
 --
--- Bucket Integration (Collecting any natural waterfall/basin yields Turbulent Water)
+-- Bucket Integration (MTG `bucket` & MineClone `mcl_buckets`)
 --
 
-if core.get_modpath("bucket") and bucket and bucket.liquids then
-	for _, nodename in ipairs({
-		"falls:waterfall_natural",
-		"falls:lip_water_natural",
-		"falls:river_lip_water_natural",
-		"falls:basin_natural",
-		"falls:river_basin_natural",
-	}) do
+local natural_liquid_nodes = {
+	"falls:waterfall_natural",
+	"falls:lip_water_natural",
+	"falls:river_lip_water_natural",
+	"falls:basin_natural",
+	"falls:river_basin_natural",
+}
+
+if core.get_modpath("bucket") and rawget(_G, "bucket") and bucket.liquids then
+	for _, nodename in ipairs(natural_liquid_nodes) do
 		bucket.liquids[nodename] = {
+			source = nodename,
+			flowing = nodename,
+			itemname = "falls:bucket_turbulent",
+			force_renew = false,
+		}
+	end
+end
+
+if core.get_modpath("mcl_buckets") and rawget(_G, "mcl_buckets") and mcl_buckets.liquids then
+	for _, nodename in ipairs(natural_liquid_nodes) do
+		mcl_buckets.liquids[nodename] = {
 			source = nodename,
 			flowing = nodename,
 			itemname = "falls:bucket_turbulent",
@@ -574,7 +589,7 @@ core.register_lbm({
 	action = function(pos)
 		falls.start_spawner_from_meta(pos, "water_white.png", 750, 2.0, 2.5, 1.3, 2.5)
 		falls.refresh_linked_spawner(pos, "linked_basin")
-		core.get_node_timer(pos):start(TIMER_INTERVAL)
+		compat.start_node_timer(pos, TIMER_INTERVAL)
 	end,
 })
 
@@ -589,7 +604,7 @@ core.register_lbm({
 		local max_s = is_river and 1.4 or 2.0
 		falls.start_spawner_from_meta(pos, "water_white.png", def_amt, 0.8, 1.8, min_s, max_s)
 		falls.refresh_linked_spawner(pos, "linked_wf")
-		core.get_node_timer(pos):start(TIMER_INTERVAL)
+		compat.start_node_timer(pos, TIMER_INTERVAL)
 	end,
 })
 
@@ -605,14 +620,14 @@ core.register_lbm({
 		if ok == true then
 			falls.start_spawner_from_meta(pos, "water_white.png", 75, 0.35, 0.65, 0.4, 0.85)
 		end
-		core.get_node_timer(pos):start(TIMER_INTERVAL)
+		compat.start_node_timer(pos, TIMER_INTERVAL)
 	end,
 })
 
-if core.registered_nodes["default:river_water_flowing"] then
+if river_flow_name and core.registered_nodes[river_flow_name] then
 	core.register_lbm({
 		name = "falls:spawn_river_rapids",
-		nodenames = { "default:river_water_flowing" },
+		nodenames = { river_flow_name },
 		run_at_every_load = true,
 		action = function(pos, node)
 			try_place_river_rapid(pos, node)
@@ -621,7 +636,7 @@ if core.registered_nodes["default:river_water_flowing"] then
 
 	core.register_abm({
 		label = "Spawn river rapid emitters on newly-flowed river water",
-		nodenames = { "default:river_water_flowing" },
+		nodenames = { river_flow_name },
 		neighbors = { "air" },
 		interval = 4,
 		chance = 1,
