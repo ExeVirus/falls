@@ -1,9 +1,9 @@
 # Falls
-A Particle-based Minetest Waterfalls/Lavafalls Mod
+A Particle-based core Waterfalls/Lavafalls Mod
 
 ![ScreenShot](/Screenshot_2.jpg)
 
-Optionally depends on: [Unified Inventory](https://github.com/minetest-mods/unified_inventory), [Titanium](https://gitlab.com/VanessaE/titanium), [Quartz](https://github.com/minetest-mods/quartz), and Moreores
+Optionally depends on: [Unified Inventory](https://github.com/core-mods/unified_inventory), [Titanium](https://gitlab.com/VanessaE/titanium), [Quartz](https://github.com/core-mods/quartz), and Moreores
 
 *Adds following Nodes:*
 
